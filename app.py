@@ -87,9 +87,36 @@ def run_job(jid, url, mode, quality):
         )
         opts["merge_output_format"] = "mp4"
 
+    # YouTube bot-check erate: ekta ekta kore alada "client" diye try kore.
+    # Onno site-e (Facebook, TikTok) ei setting kono kaj kore na.
+    client_sets = [None]
+    if "youtu" in url:
+        client_sets = [
+            ["android_vr"],
+            ["tv_simply", "tv"],
+            ["mweb"],
+            ["web_safari"],
+        ]
+
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([url])
+        last_err = None
+        for clients in client_sets:
+            attempt = dict(opts)
+            if clients:
+                attempt["extractor_args"] = {"youtube": {"player_client": clients}}
+            try:
+                job["progress"] = 0
+                with yt_dlp.YoutubeDL(attempt) as ydl:
+                    ydl.download([url])
+                last_err = None
+                break
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                text = str(e)
+                if not ("Sign in" in text or "confirm you" in text or "not a bot" in text):
+                    break
+        if last_err:
+            raise last_err
         files = [f for f in os.listdir(job["dir"]) if not f.endswith(".part")]
         if not files:
             raise RuntimeError("File paoa jay nai.")
