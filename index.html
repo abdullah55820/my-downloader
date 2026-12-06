@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Downloader</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+    font-family: -apple-system, system-ui, sans-serif;
+    background: #0b0b0d; color: #f2f2f5;
+  }
+  main { max-width: 480px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 8px 0 20px; }
+  label { display: block; font-size: 13px; color: #9a9aa5; margin: 16px 0 6px; }
+  input[type=text], input[type=password], select {
+    width: 100%; padding: 14px; font-size: 16px; color: #f2f2f5;
+    background: #17171b; border: 1px solid #2a2a31; border-radius: 12px;
+  }
+  .seg { display: flex; gap: 8px; }
+  .seg button {
+    flex: 1; padding: 12px; font-size: 16px; color: #f2f2f5;
+    background: #17171b; border: 1px solid #2a2a31; border-radius: 12px;
+  }
+  .seg button.on { background: #f2f2f5; color: #0b0b0d; font-weight: 600; }
+  #go {
+    width: 100%; margin-top: 24px; padding: 16px; font-size: 17px; font-weight: 600;
+    background: #4f8cff; color: #fff; border: 0; border-radius: 12px;
+  }
+  #go:disabled { opacity: .5; }
+  .bar { height: 8px; background: #17171b; border-radius: 8px; margin-top: 20px; overflow: hidden; display: none; }
+  .bar > div { height: 100%; width: 0; background: #4f8cff; transition: width .3s; }
+  #msg { margin-top: 12px; font-size: 14px; color: #9a9aa5; word-break: break-word; }
+  #msg.err { color: #ff6b6b; }
+  #msg a { color: #4f8cff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>My Downloader</h1>
+
+  <label for="key">Password</label>
+  <input id="key" type="password" autocomplete="current-password">
+
+  <label for="url">Link (YouTube / Facebook / TikTok)</label>
+  <input id="url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://...">
+
+  <label>Ki chai?</label>
+  <div class="seg">
+    <button id="mAudio" type="button">Audio (MP3)</button>
+    <button id="mVideo" type="button" class="on">Video (MP4)</button>
+  </div>
+
+  <div id="qWrap">
+    <label for="q">Quality</label>
+    <select id="q">
+      <option value="360">360p</option>
+      <option value="480">480p</option>
+      <option value="720">720p</option>
+      <option value="1080" selected>1080p</option>
+    </select>
+  </div>
+
+  <button id="go" type="button">Download</button>
+  <div class="bar" id="bar"><div id="fill"></div></div>
+  <div id="msg"></div>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  let mode = "video";
+
+  try { $("key").value = localStorage.getItem("dl_key") || ""; } catch (e) {}
+
+  function setMode(m) {
+    mode = m;
+    $("mAudio").classList.toggle("on", m === "audio");
+    $("mVideo").classList.toggle("on", m === "video");
+    $("qWrap").style.display = m === "video" ? "block" : "none";
+  }
+  $("mAudio").onclick = () => setMode("audio");
+  $("mVideo").onclick = () => setMode("video");
+
+  function say(text, err) {
+    $("msg").className = err ? "err" : "";
+    $("msg").textContent = text;
+  }
+
+  async function poll(id, key) {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 1500));
+      let s;
+      try {
+        const r = await fetch(`/api/status/${id}?k=${encodeURIComponent(key)}`);
+        s = await r.json();
+        if (!r.ok) throw new Error(s.error || "Error");
+      } catch (e) {
+        throw new Error(e.message || "Connection problem");
+      }
+      if (s.state === "error") throw new Error(s.error || "Download fail hoise.");
+      if (s.state === "done") return s;
+      $("fill").style.width = s.progress + "%";
+      say(s.stage === "processing" ? "Process hochhe..." : `Namche... ${s.progress}%`);
+    }
+  }
+
+  $("go").onclick = async () => {
+    const key = $("key").value;
+    const url = $("url").value.trim();
+    if (!key || !url) { say("Password aar link duto-i dao.", true); return; }
+    try { localStorage.setItem("dl_key", key); } catch (e) {}
+
+    $("go").disabled = true;
+    $("bar").style.display = "block";
+    $("fill").style.width = "0%";
+    say("Shuru hochhe... (prothom bar 30-50 second lagte pare)");
+
+    try {
+      const r = await fetch("/api/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, mode, quality: $("q").value, key }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "Error");
+
+      await poll(d.id, key);
+      $("fill").style.width = "100%";
+      const fileUrl = `/api/file/${d.id}?k=${encodeURIComponent(key)}`;
+      $("msg").className = "";
+      $("msg").innerHTML = 'Ready! Download na shuru hole <a href="' + fileUrl + '">ekhane chap</a>.';
+      window.location.href = fileUrl;
+    } catch (e) {
+      say(e.message, true);
+      $("bar").style.display = "none";
+    } finally {
+      $("go").disabled = false;
+    }
+  };
+</script>
+</body>
+</html>
