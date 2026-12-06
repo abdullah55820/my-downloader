@@ -1,4 +1,3 @@
-import hmac
 import os
 import re
 import shutil
@@ -13,8 +12,9 @@ from flask import Flask, jsonify, request, send_file, send_from_directory
 
 app = Flask(__name__)
 
-PASSWORD = os.environ.get("ACCESS_PASSWORD", "")
 ALLOWED_HOSTS = ("youtube.com", "youtu.be", "facebook.com", "fb.watch", "tiktok.com")
+VIDEO_QUALITIES = (360, 480, 720, 1080, 1440, 2160)
+AUDIO_BITRATES = (128, 192, 256, 320)
 MAX_ACTIVE_JOBS = 2
 JOB_TTL_SECONDS = 30 * 60
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -22,16 +22,12 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 JOBS = {}
 LOCK = threading.Lock()
 
-# Optional: YouTube "confirm you're not a bot" error hole cookies diye kaj korano jay.
+# Optional: cookies for YouTube (set the YT_COOKIES environment variable).
 COOKIE_FILE = None
 if os.environ.get("YT_COOKIES"):
     COOKIE_FILE = os.path.join(tempfile.gettempdir(), "cookies.txt")
     with open(COOKIE_FILE, "w", encoding="utf-8") as f:
         f.write(os.environ["YT_COOKIES"])
-
-
-def key_ok(key):
-    return bool(PASSWORD) and hmac.compare_digest(key or "", PASSWORD)
 
 
 def host_ok(url):
@@ -52,6 +48,7 @@ def cleanup_old_jobs():
 
 
 def run_job(jid, url, mode, quality):
+    """quality = max video height for video, or MP3 bitrate (kbps) for audio."""
     job = JOBS[jid]
 
     def hook(d):
@@ -75,20 +72,22 @@ def run_job(jid, url, mode, quality):
     if mode == "audio":
         opts["format"] = "bestaudio/best"
         opts["postprocessors"] = [
-            {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}
+            {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": str(quality)}
         ]
-    else:
-        q = quality
-        # iPhone-e shorashori chole emon H.264/AAC MP4 age try kore
+    elif quality <= 1080:
+        # H.264/AAC MP4 first: plays directly on iPhone
         opts["format"] = (
-            f"bv*[height<={q}][vcodec^=avc1]+ba[ext=m4a]/"
-            f"b[height<={q}][ext=mp4]/"
-            f"bv*[height<={q}]+ba/b[height<={q}]/best"
+            f"bv*[height<={quality}][vcodec^=avc1]+ba[ext=m4a]/"
+            f"b[height<={quality}][ext=mp4]/"
+            f"bv*[height<={quality}]+ba/b[height<={quality}]/best"
         )
         opts["merge_output_format"] = "mp4"
+    else:
+        # 1440p / 4K are VP9 or AV1 on YouTube, so the file is MKV (play it with VLC)
+        opts["format"] = f"bv*[height<={quality}]+ba/b[height<={quality}]/best"
+        opts["merge_output_format"] = "mkv"
 
-    # YouTube bot-check erate: ekta ekta kore alada "client" diye try kore.
-    # Onno site-e (Facebook, TikTok) ei setting kono kaj kore na.
+    # Try several YouTube clients one by one to get around the bot check.
     client_sets = [None]
     if "youtu" in url:
         client_sets = [
@@ -141,20 +140,18 @@ def index():
 
 @app.post("/api/start")
 def start():
-    if not PASSWORD:
-        return jsonify(error="Server is not configured."), 500
     data = request.get_json(silent=True) or {}
-    if not key_ok(data.get("key")):
-        return jsonify(error="Wrong password."), 401
-
     url = (data.get("url") or "").strip()
     mode = "audio" if data.get("mode") == "audio" else "video"
     try:
-        quality = int(data.get("quality") or 720)
+        quality = int(data.get("quality") or 0)
     except (TypeError, ValueError):
-        quality = 720
-    if quality not in (360, 480, 720, 1080):
-        quality = 720
+        quality = 0
+    if mode == "audio":
+        if quality not in AUDIO_BITRATES:
+            quality = 320
+    elif quality not in VIDEO_QUALITIES:
+        quality = 1080
 
     if not host_ok(url):
         return jsonify(error="Unsupported link."), 400
@@ -178,8 +175,6 @@ def start():
 
 @app.get("/api/status/<jid>")
 def status(jid):
-    if not key_ok(request.args.get("k")):
-        return jsonify(error="Wrong password."), 401
     job = JOBS.get(jid)
     if not job:
         return jsonify(error="Session expired. Try again."), 404
@@ -194,8 +189,6 @@ def status(jid):
 
 @app.get("/api/file/<jid>")
 def file(jid):
-    if not key_ok(request.args.get("k")):
-        return "Wrong password.", 401
     job = JOBS.get(jid)
     if not job or job["state"] != "done":
         return "File not available.", 404
