@@ -22,12 +22,34 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 JOBS = {}
 LOCK = threading.Lock()
 
-# Optional: cookies for YouTube (set the YT_COOKIES environment variable).
+def load_cookie_text():
+    """YouTube cookies (Netscape format) from the YT_COOKIES variable or a Render secret file."""
+    text = os.environ.get("YT_COOKIES", "")
+    secret = "/etc/secrets/cookies.txt"
+    if not text.strip() and os.path.exists(secret):
+        with open(secret, encoding="utf-8") as f:
+            text = f.read()
+    if "\n" not in text and "\\n" in text:
+        text = text.replace("\\n", "\n")
+    lines = []
+    for line in text.replace("\r", "").split("\n"):
+        # Pasting can turn tabs into spaces; cookie files need 7 tab-separated fields.
+        is_comment = line.startswith("#") and not line.startswith("#HttpOnly_")
+        if line.strip() and not is_comment and "\t" not in line:
+            parts = line.split(None, 6)
+            if len(parts) == 7:
+                line = "\t".join(parts)
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+
 COOKIE_FILE = None
-if os.environ.get("YT_COOKIES"):
+_cookie_text = load_cookie_text()
+if _cookie_text:
+    # yt-dlp rewrites the cookie file, so it must live in a writable place.
     COOKIE_FILE = os.path.join(tempfile.gettempdir(), "cookies.txt")
     with open(COOKIE_FILE, "w", encoding="utf-8") as f:
-        f.write(os.environ["YT_COOKIES"])
+        f.write(_cookie_text + "\n")
 
 
 def host_ok(url):
