@@ -119,16 +119,18 @@ def run_job(jid, url, mode, quality):
             raise last_err
         files = [f for f in os.listdir(job["dir"]) if not f.endswith(".part")]
         if not files:
-            raise RuntimeError("File paoa jay nai.")
+            raise RuntimeError("File not found.")
         job["file"] = os.path.join(job["dir"], files[0])
         job["name"] = files[0]
         job["progress"] = 100
         job["state"] = "done"
     except Exception as e:  # noqa: BLE001
         msg = ANSI.sub("", str(e)).strip()
-        if "confirm you" in msg and "bot" in msg:
-            msg += " (YouTube ei server-ke bot bhabche. README-te cookies-er section dekho.)"
-        job["error"] = msg[-400:]
+        print("download failed:", msg[-600:], flush=True)
+        if "confirm you" in msg or "not a bot" in msg or "Sign in" in msg:
+            job["error"] = "YouTube is blocking this server. Try a Facebook or TikTok link."
+        else:
+            job["error"] = "Download failed. Check the link and try again."
         job["state"] = "error"
 
 
@@ -140,10 +142,10 @@ def index():
 @app.post("/api/start")
 def start():
     if not PASSWORD:
-        return jsonify(error="Server-e ACCESS_PASSWORD set kora nai."), 500
+        return jsonify(error="Server is not configured."), 500
     data = request.get_json(silent=True) or {}
     if not key_ok(data.get("key")):
-        return jsonify(error="Password bhul."), 401
+        return jsonify(error="Wrong password."), 401
 
     url = (data.get("url") or "").strip()
     mode = "audio" if data.get("mode") == "audio" else "video"
@@ -155,13 +157,13 @@ def start():
         quality = 720
 
     if not host_ok(url):
-        return jsonify(error="Shudhu YouTube, Facebook, TikTok link cholbe."), 400
+        return jsonify(error="Unsupported link."), 400
 
     cleanup_old_jobs()
     with LOCK:
         active = sum(1 for v in JOBS.values() if v["state"] == "running")
         if active >= MAX_ACTIVE_JOBS:
-            return jsonify(error="Server ekhon byasto. Ektu pore try koro."), 429
+            return jsonify(error="Server busy. Try again shortly."), 429
         jid = uuid.uuid4().hex
         JOBS[jid] = {
             "state": "running",
@@ -177,10 +179,10 @@ def start():
 @app.get("/api/status/<jid>")
 def status(jid):
     if not key_ok(request.args.get("k")):
-        return jsonify(error="Password bhul."), 401
+        return jsonify(error="Wrong password."), 401
     job = JOBS.get(jid)
     if not job:
-        return jsonify(error="Job paoa jay nai (hoyto purono hoye gese)."), 404
+        return jsonify(error="Session expired. Try again."), 404
     return jsonify(
         state=job["state"],
         stage=job["stage"],
@@ -193,10 +195,10 @@ def status(jid):
 @app.get("/api/file/<jid>")
 def file(jid):
     if not key_ok(request.args.get("k")):
-        return "Password bhul.", 401
+        return "Wrong password.", 401
     job = JOBS.get(jid)
     if not job or job["state"] != "done":
-        return "File ready na ba muche gese.", 404
+        return "File not available.", 404
     return send_file(job["file"], as_attachment=True, download_name=job["name"])
 
 
