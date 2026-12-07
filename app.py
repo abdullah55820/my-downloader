@@ -33,11 +33,14 @@ def load_cookie_text():
         text = text.replace("\\n", "\n")
     lines = []
     for line in text.replace("\r", "").split("\n"):
-        # Pasting can turn tabs into spaces; cookie files need 7 tab-separated fields.
         is_comment = line.startswith("#") and not line.startswith("#HttpOnly_")
-        if line.strip() and not is_comment and "\t" not in line:
-            parts = line.split(None, 6)
+        if line.strip() and not is_comment:
+            # Pasting can turn tabs into spaces; cookie files need 7 tab-separated fields.
+            parts = line.split("\t") if "\t" in line else line.split(None, 6)
             if len(parts) == 7:
+                # Python's cookie parser requires this flag to match the leading dot.
+                domain = parts[0].replace("#HttpOnly_", "", 1)
+                parts[1] = "TRUE" if domain.startswith(".") else "FALSE"
                 line = "\t".join(parts)
         lines.append(line)
     return "\n".join(lines).strip()
