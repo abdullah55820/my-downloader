@@ -58,6 +58,9 @@ if _cookie_text:
 class LogToStdout:
     """Send yt-dlp warnings and errors to the server log so failures can be diagnosed."""
 
+    def __init__(self):
+        self.blocked = False  # YouTube refused this server's IP
+
     def debug(self, msg):
         pass
 
@@ -65,7 +68,10 @@ class LogToStdout:
         pass
 
     def warning(self, msg):
-        print("yt-dlp warning:", ANSI.sub("", str(msg))[:500], flush=True)
+        text = ANSI.sub("", str(msg))
+        if "HTTP Error 403" in text or "Only images are available" in text:
+            self.blocked = True
+        print("yt-dlp warning:", text[:500], flush=True)
 
     def error(self, msg):
         print("yt-dlp error:", ANSI.sub("", str(msg))[:500], flush=True)
@@ -100,11 +106,12 @@ def run_job(jid, url, mode, quality):
         elif d["status"] == "finished":
             job["stage"] = "processing"
 
+    log = LogToStdout()
     opts = {
         "outtmpl": os.path.join(job["dir"], "%(title).80s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
-        "logger": LogToStdout(),
+        "logger": log,
         "progress_hooks": [hook],
     }
     if COOKIE_FILE:
@@ -161,7 +168,8 @@ def run_job(jid, url, mode, quality):
                     or "not a bot" in text
                     or "format is not available" in text
                 )
-                if not retry:
+                # An IP block affects every client, so do not waste a minute retrying.
+                if not retry or log.blocked:
                     break
         if last_err:
             raise last_err
@@ -175,8 +183,8 @@ def run_job(jid, url, mode, quality):
     except Exception as e:  # noqa: BLE001
         msg = ANSI.sub("", str(e)).strip()
         print("download failed:", msg[-600:], flush=True)
-        if "confirm you" in msg or "not a bot" in msg or "Sign in" in msg:
-            job["error"] = "YouTube is blocking this server. Try a Facebook or TikTok link."
+        if log.blocked or "confirm you" in msg or "not a bot" in msg or "Sign in" in msg:
+            job["error"] = "YouTube is blocked on this server. Facebook and TikTok links work."
         else:
             job["error"] = "Download failed. Check the link and try again."
         job["state"] = "error"
