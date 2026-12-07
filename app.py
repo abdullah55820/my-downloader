@@ -55,6 +55,22 @@ if _cookie_text:
         f.write(_cookie_text + "\n")
 
 
+class LogToStdout:
+    """Send yt-dlp warnings and errors to the server log so failures can be diagnosed."""
+
+    def debug(self, msg):
+        pass
+
+    def info(self, msg):
+        pass
+
+    def warning(self, msg):
+        print("yt-dlp warning:", ANSI.sub("", str(msg))[:500], flush=True)
+
+    def error(self, msg):
+        print("yt-dlp error:", ANSI.sub("", str(msg))[:500], flush=True)
+
+
 def host_ok(url):
     try:
         host = (urlparse(url).hostname or "").lower()
@@ -88,7 +104,7 @@ def run_job(jid, url, mode, quality):
         "outtmpl": os.path.join(job["dir"], "%(title).80s.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
-        "no_warnings": True,
+        "logger": LogToStdout(),
         "progress_hooks": [hook],
     }
     if COOKIE_FILE:
