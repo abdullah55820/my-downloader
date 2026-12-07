@@ -115,11 +115,13 @@ def run_job(jid, url, mode, quality):
     # Try several YouTube clients one by one to get around the bot check.
     client_sets = [None]
     if "youtu" in url:
+        # None = yt-dlp defaults, which work best when cookies are loaded
         client_sets = [
-            ["android_vr"],
-            ["tv_simply", "tv"],
-            ["mweb"],
+            None,
             ["web_safari"],
+            ["mweb"],
+            ["tv"],
+            ["android_vr"],
         ]
 
     try:
@@ -137,7 +139,13 @@ def run_job(jid, url, mode, quality):
             except Exception as e:  # noqa: BLE001
                 last_err = e
                 text = str(e)
-                if not ("Sign in" in text or "confirm you" in text or "not a bot" in text):
+                retry = (
+                    "Sign in" in text
+                    or "confirm you" in text
+                    or "not a bot" in text
+                    or "format is not available" in text
+                )
+                if not retry:
                     break
         if last_err:
             raise last_err
